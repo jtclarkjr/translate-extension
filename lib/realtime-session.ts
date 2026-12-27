@@ -1,3 +1,4 @@
+import { UserFacingError } from './provider-config'
 import { generateRealtime as generateDirect } from './realtime'
 import type { RealtimeWorkerEvent, RealtimeWorkerRequest } from './realtime.worker'
 
@@ -47,7 +48,7 @@ export function generateRealtime(params: Parameters<typeof generateDirect>[0]): 
           if (message.type === 'transcript') onTranscript(message.delta)
           else if (message.type === 'audio') onAudio(message.delta)
           else if (message.type === 'done') finish()
-          else if (message.type === 'error') finish(new Error(message.message))
+          else if (message.type === 'error') finish(new UserFacingError(message.message))
         } catch (error) {
           finish(error)
         }

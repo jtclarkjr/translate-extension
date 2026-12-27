@@ -55,12 +55,18 @@ h1 {
 }
 
 .status-ready,
+.status-gcp,
 .status-missing {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 800;
   padding: 5px 9px;
   white-space: nowrap;
+}
+
+.status-gcp {
+  background: #dbeafe;
+  color: #1e40af;
 }
 
 .status-ready {

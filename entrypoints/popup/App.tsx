@@ -13,23 +13,35 @@ import {
 function App() {
   const [settings, setSettings] = useState<ExtensionSettings>(defaultSettings)
   const [loaded, setLoaded] = useState(false)
+  const [canUseGcp, setCanUseGcp] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const profile = settings.providers[settings.provider]
+  const useGcp = profile.keySource === 'gcp'
   const providerName = settings.provider === 'openai' ? 'OpenAI' : 'Vercel AI Gateway'
 
   useEffect(() => {
-    void getSettings()
-      .then((stored) => {
-        setSettings(stored)
-        setLoaded(true)
-      })
-      .catch(() => setError('Unable to load settings. Reopen the popup to try again.'))
+    if (import.meta.env.CHROME || import.meta.env.EDGE) {
+      void browser.runtime.getPlatformInfo().then(
+        ({ os }) => setCanUseGcp(os === 'mac' || os === 'linux'),
+        () => setCanUseGcp(false)
+      )
+    }
+    void loadSettings()
   }, [])
 
+  async function loadSettings() {
+    try {
+      setSettings(await getSettings())
+      setLoaded(true)
+    } catch {
+      setLoaded(false)
+      setError('Unable to load settings. Reopen the popup to try again.')
+    }
+  }
+
   async function updateSettings(next: Partial<ExtensionSettings>) {
-    const updated = { ...settings, ...next }
-    setSettings(updated)
+    setSettings({ ...settings, ...next })
     try {
       await saveSettings(next)
       setError('')
@@ -37,8 +49,31 @@ function App() {
       window.setTimeout(() => setSaved(false), 1400)
     } catch {
       setSaved(false)
+      setSettings(settings)
       setError('Unable to save settings. Try again.')
+      await loadSettings()
     }
+  }
+
+  async function changeKeySource(enabled: boolean) {
+    if (enabled) {
+      try {
+        const granted = await browser.permissions.request({ permissions: ['nativeMessaging'] })
+        if (!granted) {
+          setError('Allow native messaging to use the local GCP helper.')
+          return
+        }
+      } catch {
+        setError('Unable to request access to the local GCP helper.')
+        return
+      }
+    }
+    await updateSettings({
+      providers: {
+        ...settings.providers,
+        [settings.provider]: { ...profile, keySource: enabled ? 'gcp' : 'manual' }
+      }
+    })
   }
 
   function editProfile(next: Partial<ProviderSettings>) {
@@ -58,10 +93,16 @@ function App() {
         <div>
           <h1>Natural Translator</h1>
         </div>
-        <span className={profile.apiKey.trim() ? 'status-ready' : 'status-missing'}>
-          {profile.apiKey.trim() ? 'Ready' : 'Needs key'}
-        </span>
+        {useGcp ? (
+          <span className="status-gcp">GCP</span>
+        ) : (
+          <span className={profile.apiKey.trim() ? 'status-ready' : 'status-missing'}>
+            {profile.apiKey.trim() ? 'Ready' : 'Needs key'}
+          </span>
+        )}
       </header>
+
+      {error ? <p role="alert">{error}</p> : null}
 
       <fieldset className="settings-section" disabled={!loaded} aria-label="Extension settings">
         <label>
@@ -80,17 +121,35 @@ function App() {
           </select>
         </label>
 
-        <label key={`${settings.provider}-key`}>
-          <span>{providerName} API key</span>
-          <input
-            value={profile.apiKey}
-            type="password"
-            autoComplete="off"
-            placeholder={settings.provider === 'openai' ? 'sk-...' : 'Gateway API key'}
-            onChange={(event) => editProfile({ apiKey: event.target.value })}
-            onBlur={() => void updateSettings({ providers: settings.providers })}
-          />
-        </label>
+        {canUseGcp || useGcp ? (
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={useGcp}
+              onChange={(event) => void changeKeySource(event.target.checked)}
+            />
+            <span>Use GCP Secret Manager</span>
+          </label>
+        ) : null}
+
+        {useGcp ? (
+          <p className="settings-hint">
+            Uses the local gcloud helper for {providerName}. See the README for setup.
+            {profile.apiKey.trim() ? ' Your manual key stays saved.' : null}
+          </p>
+        ) : (
+          <label key={`${settings.provider}-key`}>
+            <span>{providerName} API key</span>
+            <input
+              value={profile.apiKey}
+              type="password"
+              autoComplete="off"
+              placeholder={settings.provider === 'openai' ? 'sk-...' : 'Gateway API key'}
+              onChange={(event) => editProfile({ apiKey: event.target.value })}
+              onBlur={() => void updateSettings({ providers: settings.providers })}
+            />
+          </label>
+        )}
 
         <label key={`${settings.provider}-text-model`}>
           <span>Text model</span>
@@ -176,8 +235,6 @@ function App() {
           Audio is prepared when translation opens, even if you do not press Play.
         </p>
       </fieldset>
-
-      {error ? <p role="alert">{error}</p> : null}
 
       <footer>
         <p>Generated voice may sound natural but is AI-produced.</p>

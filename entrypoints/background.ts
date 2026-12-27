@@ -1,6 +1,7 @@
 import type { ExtensionRequest } from '@/lib/messages'
-import { askAboutText, fail, ok, translateText } from '@/lib/ai'
+import { askAboutText, fail, ok } from '@/lib/ai'
 import { handlePreparationPort } from '@/lib/preparation'
+import { providerErrorMessage, resolveProviderConfig } from '@/lib/provider-config'
 import { getSettings } from '@/lib/settings'
 
 export default defineBackground(() => {
@@ -55,35 +56,19 @@ async function handleContextMenuClick(
 }
 
 async function handleMessage(message: ExtensionRequest) {
+  if (message?.type !== 'ask') return fail('Unknown extension request.')
   try {
     const settings = await getSettings()
+    const answer = await askAboutText({
+      provider: settings.provider,
+      config: await resolveProviderConfig(settings),
+      text: message.text,
+      question: message.question,
+      targetLanguage: message.targetLanguage || settings.targetLanguage
+    })
 
-    if (message.type === 'translate') {
-      const result = await translateText({
-        provider: settings.provider,
-        config: settings.providers[settings.provider],
-        text: message.text,
-        targetLanguage: message.targetLanguage || settings.targetLanguage,
-        sourceHint: message.sourceHint
-      })
-
-      return ok(result)
-    }
-
-    if (message.type === 'ask') {
-      const answer = await askAboutText({
-        provider: settings.provider,
-        config: settings.providers[settings.provider],
-        text: message.text,
-        question: message.question,
-        targetLanguage: message.targetLanguage || settings.targetLanguage
-      })
-
-      return ok({ answer })
-    }
-
-    return fail('Unknown extension request.')
+    return ok({ answer })
   } catch (error) {
-    return fail(error)
+    return fail(providerErrorMessage(error))
   }
 }

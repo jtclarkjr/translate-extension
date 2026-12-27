@@ -7,6 +7,8 @@ export type ProviderSettings = {
   realtimeModel: string
 }
 
+export type ProviderProfile = ProviderSettings & { keySource: 'manual' | 'gcp' }
+
 export const voiceNames = [
   'alloy',
   'ash',
@@ -24,7 +26,7 @@ export type VoiceName = string
 
 export type ExtensionSettings = {
   provider: AIProvider
-  providers: Record<AIProvider, ProviderSettings>
+  providers: Record<AIProvider, ProviderProfile>
   targetLanguage: string
   voice: VoiceName
   ttsEnabled: boolean
@@ -35,11 +37,13 @@ export const defaultSettings: ExtensionSettings = {
   provider: 'openai',
   providers: {
     openai: {
+      keySource: 'manual',
       apiKey: '',
       textModel: 'gpt-6-luna',
       realtimeModel: 'gpt-realtime-2.1-mini'
     },
     gateway: {
+      keySource: 'manual',
       apiKey: '',
       textModel: 'openai/gpt-6-luna',
       realtimeModel: 'openai/gpt-realtime-2'
@@ -83,12 +87,14 @@ export async function getSettings(): Promise<ExtensionSettings> {
 
 export async function saveSettings(settings: Partial<ExtensionSettings>) {
   await browser.storage.local.set(settings)
+  if (settings.providers) await browser.storage.local.remove('openaiApiKey')
 }
 
-function readProviderSettings(value: unknown, defaults: ProviderSettings): ProviderSettings {
+function readProviderSettings(value: unknown, defaults: ProviderSettings): ProviderProfile {
   const stored = isRecord(value) ? value : {}
 
   return {
+    keySource: stored.keySource === 'gcp' ? 'gcp' : 'manual',
     apiKey: typeof stored.apiKey === 'string' ? stored.apiKey : defaults.apiKey,
     textModel: typeof stored.textModel === 'string' ? stored.textModel : defaults.textModel,
     realtimeModel:

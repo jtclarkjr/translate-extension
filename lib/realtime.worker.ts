@@ -1,3 +1,4 @@
+import { providerErrorMessage } from './provider-config'
 import { generateRealtime } from './realtime'
 
 export type RealtimeWorkerRequest = Omit<
@@ -25,10 +26,6 @@ self.onmessage = (event: MessageEvent<RealtimeWorkerRequest>) => {
     onAudio: (delta) => post({ type: 'audio', delta })
   }).then(
     () => post({ type: 'done' }),
-    (error: unknown) =>
-      post({
-        type: 'error',
-        message: error instanceof Error ? error.message : 'Realtime worker failed.'
-      })
+    (error: unknown) => post({ type: 'error', message: providerErrorMessage(error) })
   )
 }

@@ -1,6 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { createGateway, generateText } from 'ai'
 import type { ExtensionResponse, TranslationResult } from './messages'
+import { requireApiKey, UserFacingError } from './provider-config'
 import type { AIProvider, ProviderSettings } from './settings'
 
 type TextRequest = {
@@ -54,12 +55,7 @@ export function createAIProvider(
   config: ProviderSettings,
   fetchRequest?: typeof fetch
 ) {
-  const apiKey = config.apiKey.trim()
-  if (!apiKey) {
-    throw new Error(
-      `Add your ${provider === 'openai' ? 'OpenAI' : 'Vercel AI Gateway'} API key in the extension popup first.`
-    )
-  }
+  const apiKey = requireApiKey(provider, config)
 
   return provider === 'openai'
     ? createOpenAI({ apiKey, fetch: fetchRequest })
@@ -69,7 +65,7 @@ export function createAIProvider(
 export function normalizeText(text: string, maxChars = 7000) {
   const normalized = text.replace(/\s+/g, ' ').trim()
   if (!normalized) {
-    throw new Error('Select text first.')
+    throw new UserFacingError('Select text first.')
   }
 
   return normalized.slice(0, maxChars)
@@ -79,11 +75,8 @@ export function ok<T>(data: T): ExtensionResponse<T> {
   return { ok: true, data }
 }
 
-export function fail<T = never>(error: unknown): ExtensionResponse<T> {
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : 'Unexpected extension error'
-  }
+export function fail(error: string): ExtensionResponse<never> {
+  return { ok: false, error }
 }
 
 async function createTextResponse(params: {
@@ -95,7 +88,7 @@ async function createTextResponse(params: {
 }) {
   const modelId = params.config.textModel.trim()
   if (!modelId) {
-    throw new Error('Choose a text model in the extension popup first.')
+    throw new UserFacingError('Choose a text model in the extension popup first.')
   }
 
   const provider = createAIProvider(params.provider, params.config)
@@ -108,7 +101,7 @@ async function createTextResponse(params: {
   })
   const text = result.text.trim()
   if (!text) {
-    throw new Error('The AI provider returned an empty response.')
+    throw new UserFacingError('The AI provider returned an empty response.')
   }
 
   return text

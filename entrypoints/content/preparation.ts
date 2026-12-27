@@ -58,7 +58,13 @@ export function prepareSelection(text: string, callbacks: Callbacks) {
       buffers[event.kind].complete()
       callbacks.onComplete(event.kind)
     } else if (event.type === 'error') {
-      buffers[event.kind].fail(new Error(event.error))
+      const error = new Error(event.error)
+      if (event.kind === 'both') {
+        buffers.translation.fail(error)
+        buffers.original.fail(error)
+      } else {
+        buffers[event.kind].fail(error)
+      }
       callbacks.onError(event.error)
     }
   })
@@ -98,7 +104,7 @@ export function prepareSelection(text: string, callbacks: Callbacks) {
     play(kind: AudioKind) {
       if (!voiceEnabled)
         return Promise.reject(new Error('Voice is disabled in extension settings.'))
-      if (kind === 'original' && !originalRequested) {
+      if (kind === 'original' && !originalRequested && !buffers.original.done) {
         originalRequested = true
         port.postMessage({ type: 'prepare-original' })
       }

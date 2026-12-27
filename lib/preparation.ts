@@ -1,6 +1,7 @@
 import { translateText } from './ai'
 import { generateRealtime } from './realtime-session'
-import { getSettings, type ExtensionSettings } from './settings'
+import { providerErrorMessage, resolveProviderConfig } from './provider-config'
+import { getSettings, type ExtensionSettings, type ProviderSettings } from './settings'
 import { PREPARATION_PORT, type AudioKind, type PreparationEvent } from './messages'
 
 export function handlePreparationPort(port: Browser.runtime.Port) {
@@ -10,10 +11,9 @@ export function handlePreparationPort(port: Browser.runtime.Port) {
   let text = ''
   let generation = 0
   let controller = new AbortController()
-  let currentSettings: ExtensionSettings | undefined
+  let startOriginal: (() => Promise<void>) | undefined
   let settingsKey = ''
   let originalRequested = false
-  let originalStarted = false
 
   function post(event: PreparationEvent) {
     if (closed) return
@@ -31,12 +31,17 @@ export function handlePreparationPort(port: Browser.runtime.Port) {
     browser.storage.onChanged.removeListener(onSettingsChanged)
   }
 
-  async function generate(kind: AudioKind, settings: ExtensionSettings, id: number) {
+  async function generate(
+    kind: AudioKind,
+    settings: ExtensionSettings,
+    config: ProviderSettings,
+    id: number
+  ) {
     const signal = controller.signal
     try {
       await generateRealtime({
         provider: settings.provider,
-        config: settings.providers[settings.provider],
+        config,
         text,
         targetLanguage: settings.targetLanguage,
         voice: settings.voice,
@@ -54,40 +59,33 @@ export function handlePreparationPort(port: Browser.runtime.Port) {
       if (id === generation && !signal.aborted) post({ type: 'complete', kind })
     } catch (error) {
       if (id === generation && !signal.aborted) {
-        post({ type: 'error', kind, error: errorMessage(error) })
+        post({ type: 'error', kind, error: providerErrorMessage(error) })
       }
     }
   }
 
   function prepareOriginal() {
     originalRequested = true
-    if (currentSettings?.ttsEnabled && !originalStarted) {
-      originalStarted = true
-      void generate('original', currentSettings, generation)
-    }
+    void startOriginal?.()
+    startOriginal = undefined
   }
 
   async function prepare(settings?: ExtensionSettings) {
     const id = ++generation
     controller.abort()
     controller = new AbortController()
-    currentSettings = undefined
-    originalStarted = false
+    startOriginal = undefined
     try {
       const next = settings || (await getSettings())
       if (closed || id !== generation) return
-      currentSettings = next
       settingsKey = generationSettingsKey(next)
       post({ type: 'reset', voiceEnabled: next.ttsEnabled, playbackMode: next.playbackMode })
 
-      const config = next.providers[next.provider]
-      if (!config.apiKey.trim()) {
-        throw new Error(
-          `Add your ${next.provider === 'openai' ? 'OpenAI' : 'Vercel AI Gateway'} API key in the extension popup first.`
-        )
-      }
+      const config = await resolveProviderConfig(next)
+      if (closed || id !== generation) return
       if (next.ttsEnabled) {
-        void generate('translation', next, id)
+        startOriginal = () => generate('original', next, config, id)
+        void generate('translation', next, config, id)
         if (originalRequested || next.playbackMode !== 'translation') prepareOriginal()
       } else {
         const result = await translateText({
@@ -103,7 +101,7 @@ export function handlePreparationPort(port: Browser.runtime.Port) {
       }
     } catch (error) {
       if (!closed && id === generation && !controller.signal.aborted) {
-        post({ type: 'error', kind: 'translation', error: errorMessage(error) })
+        post({ type: 'error', kind: 'both', error: providerErrorMessage(error) })
       }
     }
   }
@@ -141,8 +139,4 @@ function generationSettingsKey(settings: ExtensionSettings) {
     settings.ttsEnabled,
     settings.playbackMode
   ])
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Unable to prepare translation audio.'
 }

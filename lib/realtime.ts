@@ -1,5 +1,6 @@
 import type { Experimental_RealtimeClientEvent, Experimental_RealtimeSessionConfig } from 'ai'
 import { createAIProvider, normalizeText } from './ai'
+import { UserFacingError } from './provider-config'
 import type { AIProvider, ProviderSettings } from './settings'
 
 export function generateRealtime(params: {
@@ -41,7 +42,7 @@ export function generateRealtime(params: {
     function armTimeout(ms: number, message: string) {
       if (settled) return
       clearTimeout(timeout)
-      timeout = setTimeout(() => finish(new Error(message)), ms)
+      timeout = setTimeout(() => finish(new UserFacingError(message)), ms)
     }
 
     params.signal.addEventListener('abort', abort, { once: true })
@@ -56,18 +57,18 @@ export function generateRealtime(params: {
       const text = normalizeText(params.text)
       const modelId = params.config.realtimeModel.trim()
       if (!modelId) {
-        throw new Error('Choose a realtime model in the extension popup first.')
+        throw new UserFacingError('Choose a realtime model in the extension popup first.')
       }
       const targetLanguage = params.targetLanguage?.trim()
       if (params.purpose === 'translation' && !targetLanguage) {
-        throw new Error('Choose a target language first.')
+        throw new UserFacingError('Choose a target language first.')
       }
       const provider = createAIProvider(params.provider, params.config, (input, init) =>
         fetch(input, { ...init, signal: controller.signal })
       )
       const model = provider.experimental_realtime(modelId)
       if (!model.getWebSocketConfig) {
-        throw new Error('The selected model does not support this realtime connection.')
+        throw new UserFacingError('The selected model does not support this realtime connection.')
       }
       const token = await provider.experimental_realtime.getToken({ model: modelId })
       if (settled) return
@@ -88,9 +89,11 @@ export function generateRealtime(params: {
         socket?.send(JSON.stringify(model.serializeClientEvent(event)))
       }
 
-      socket.addEventListener('error', () => finish(new Error('Realtime connection failed.')))
+      socket.addEventListener('error', () =>
+        finish(new UserFacingError('Realtime connection failed.'))
+      )
       socket.addEventListener('close', () => {
-        finish(new Error('Realtime connection closed before the response finished.'))
+        finish(new UserFacingError('Realtime connection closed before the response finished.'))
       })
       socket.addEventListener('message', (message) => {
         if (settled) return
@@ -110,7 +113,8 @@ export function generateRealtime(params: {
               send({ type: 'response-create' })
               armTimeout(30000, 'Realtime response stalled.')
             } else if (started && event.type === 'audio-transcript-delta') {
-              if (typeof event.delta !== 'string') throw new Error('Invalid realtime transcript.')
+              if (typeof event.delta !== 'string')
+                throw new UserFacingError('Invalid realtime transcript.')
               transcript += event.delta
               params.onTranscript(event.delta)
               armTimeout(30000, 'Realtime response stalled.')
@@ -120,7 +124,8 @@ export function generateRealtime(params: {
                 params.onTranscript(transcript)
               }
             } else if (started && event.type === 'audio-delta') {
-              if (typeof event.delta !== 'string') throw new Error('Invalid realtime audio.')
+              if (typeof event.delta !== 'string')
+                throw new UserFacingError('Invalid realtime audio.')
               hasAudio ||= event.delta.length > 0
               params.onAudio(event.delta)
               armTimeout(30000, 'Realtime response stalled.')
@@ -129,7 +134,9 @@ export function generateRealtime(params: {
                 throw new Error(`Realtime response ${event.status}.`)
               }
               if (!transcript.trim() || !hasAudio) {
-                throw new Error('The realtime model returned an empty transcript or audio.')
+                throw new UserFacingError(
+                  'The realtime model returned an empty transcript or audio.'
+                )
               }
               finish()
             } else if (event.type === 'error') {

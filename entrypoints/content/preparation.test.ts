@@ -184,6 +184,17 @@ describe('prepared selection', () => {
     expect(events.onError).not.toHaveBeenCalled()
   })
 
+  it('rejects both playback choices after a shared setup error', async () => {
+    const events = callbacks()
+    const prepared = prepareSelection('こんにちは', events)
+    reset()
+    port.emit({ type: 'error', kind: 'both', error: 'Lookup failed' })
+    await expect(prepared.play('original')).rejects.toThrow('Lookup failed')
+    await expect(prepared.play('translation')).rejects.toThrow('Lookup failed')
+    expect(events.onError).toHaveBeenCalledOnce()
+    expect(port.postMessage).toHaveBeenCalledOnce()
+  })
+
   it('reports a disconnect for unfinished audio', async () => {
     const events = callbacks()
     const prepared = prepareSelection('こんにちは', events)

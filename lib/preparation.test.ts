@@ -27,6 +27,7 @@ function event<T extends unknown[]>() {
 type Job = Parameters<typeof generateRealtime>[0] & { finish: () => void }
 let settings: ExtensionSettings
 let jobs: Job[]
+const sendNativeMessage = vi.fn()
 let ports: { onDisconnect: ReturnType<typeof event<[]>> }[]
 let storageChanged: ReturnType<typeof event<[unknown, string]>>
 
@@ -50,7 +51,10 @@ beforeEach(() => {
   jobs = []
   ports = []
   storageChanged = event<[unknown, string]>()
-  vi.stubGlobal('browser', { storage: { onChanged: storageChanged } })
+  vi.stubGlobal('browser', {
+    storage: { onChanged: storageChanged },
+    runtime: { sendNativeMessage }
+  })
   vi.mocked(getSettings).mockImplementation(async () => structuredClone(settings))
   vi.mocked(generateRealtime).mockImplementation(
     (params) =>
@@ -77,6 +81,108 @@ async function start() {
 }
 
 describe('background preparation', () => {
+  it('uses one GCP lookup for both audio jobs without exposing the key to the page', async () => {
+    settings.providers.openai.keySource = 'gcp'
+    settings.providers.openai.apiKey = ''
+    settings.playbackMode = 'both'
+    vi.mocked(getSettings).mockResolvedValueOnce(settings)
+    sendNativeMessage.mockResolvedValueOnce({ apiKey: 'cloud-key' })
+    const port = makePort()
+    port.onMessage.emit({ type: 'prepare', text: 'こんにちは' })
+    await vi.waitFor(() => expect(jobs).toHaveLength(2))
+
+    expect(sendNativeMessage).toHaveBeenCalledExactlyOnceWith('com.natural_translator.gcp', {
+      provider: 'openai'
+    })
+    expect(jobs.map((job) => job.config.apiKey)).toEqual(['cloud-key', 'cloud-key'])
+    expect(JSON.stringify(port.postMessage.mock.calls)).not.toContain('cloud-key')
+    expect(settings.providers.openai.apiKey).toBe('')
+  })
+
+  it('uses the gateway secret for text and never falls back to the saved manual key', async () => {
+    settings.provider = 'gateway'
+    settings.providers.gateway.keySource = 'gcp'
+    settings.ttsEnabled = false
+    sendNativeMessage
+      .mockResolvedValueOnce({ error: 'access' })
+      .mockResolvedValueOnce({ apiKey: 'new-key' })
+    const port = makePort()
+    const request = { type: 'prepare', text: 'こんにちは' }
+    port.onMessage.emit(request)
+    await vi.waitFor(() =>
+      expect(port.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error', error: expect.stringContaining('Secret Manager') })
+      )
+    )
+    expect(translateText).not.toHaveBeenCalled()
+    expect(generateRealtime).not.toHaveBeenCalled()
+    port.onMessage.emit(request)
+    await vi.waitFor(() =>
+      expect(translateText).toHaveBeenCalledWith(
+        expect.objectContaining({ config: expect.objectContaining({ apiKey: 'new-key' }) })
+      )
+    )
+    expect(sendNativeMessage).toHaveBeenLastCalledWith('com.natural_translator.gcp', {
+      provider: 'gateway'
+    })
+  })
+
+  it('fails both audio streams when the shared secret lookup fails', async () => {
+    settings.providers.openai.keySource = 'gcp'
+    sendNativeMessage.mockResolvedValueOnce({ error: 'unconfigured' })
+    const port = makePort()
+    port.onMessage.emit({ type: 'prepare', text: 'こんにちは' })
+    port.onMessage.emit({ type: 'prepare-original' })
+    await vi.waitFor(() =>
+      expect(port.postMessage).toHaveBeenCalledWith({
+        type: 'error',
+        kind: 'both',
+        error: expect.stringContaining('Configure a secret')
+      })
+    )
+    expect(generateRealtime).not.toHaveBeenCalled()
+  })
+
+  it.each(['manual', 'gcp'] as const)(
+    'keeps %s keys out of provider errors sent to the page',
+    async (source) => {
+      settings.providers.openai.keySource = source
+      if (source === 'gcp') sendNativeMessage.mockResolvedValueOnce({ apiKey: 'cloud-key' })
+      vi.mocked(generateRealtime).mockRejectedValueOnce(new Error('Invalid key: fake-fragment'))
+      const port = makePort()
+      port.onMessage.emit({ type: 'prepare', text: 'こんにちは' })
+      await vi.waitFor(() =>
+        expect(port.postMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'error',
+            error: expect.stringContaining('Provider request failed')
+          })
+        )
+      )
+      expect(JSON.stringify(port.postMessage.mock.calls)).not.toContain('fake-fragment')
+    }
+  )
+
+  it('ignores a late secret after the provider changes to a manual key', async () => {
+    settings.providers.openai.keySource = 'gcp'
+    let finish!: (reply: { apiKey: string }) => void
+    sendNativeMessage.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const port = makePort()
+    port.onMessage.emit({ type: 'prepare', text: 'こんにちは' })
+    await vi.waitFor(() => expect(sendNativeMessage).toHaveBeenCalledOnce())
+    settings.provider = 'gateway'
+    storageChanged.emit({}, 'local')
+    await vi.waitFor(() => expect(jobs).toHaveLength(1))
+    finish({ apiKey: 'stale-key' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(jobs.map((job) => job.config.apiKey)).toEqual(['gateway-key'])
+    expect(sendNativeMessage).toHaveBeenCalledOnce()
+  })
+
   it('prepares translation audio before any Play action and forwards chunks', async () => {
     const port = await start()
     expect(jobs[0].purpose).toBe('translation')
@@ -172,7 +278,7 @@ describe('background preparation', () => {
     await vi.waitFor(() =>
       expect(port.postMessage).toHaveBeenCalledWith({
         type: 'error',
-        kind: 'translation',
+        kind: 'both',
         error: expect.stringContaining('OpenAI API key')
       })
     )
