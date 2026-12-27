@@ -103,6 +103,17 @@ describe('provider settings', () => {
     expect((await getSettings()).providers.openai.apiKey).toBe('')
   })
 
+  it('clears the legacy value in the profile write even if removal is interrupted', async () => {
+    const raw = mockStorage({ openaiApiKey: 'legacy-key' })
+    const { providers } = await getSettings()
+    providers.openai.apiKey = ''
+    vi.spyOn(browser.storage.local, 'remove').mockRejectedValueOnce(new Error('Interrupted'))
+
+    await expect(saveSettings({ providers })).rejects.toThrow('Interrupted')
+    expect(raw.openaiApiKey).toBe('')
+    expect((await getSettings()).providers.openai.apiKey).toBe('')
+  })
+
   it('does not restore the legacy key after it was deliberately cleared', async () => {
     mockStorage({
       openaiApiKey: 'legacy-key',

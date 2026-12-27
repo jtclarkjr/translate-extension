@@ -7,7 +7,7 @@ export type ProviderSettings = {
   realtimeModel: string
 }
 
-export type ProviderProfile = ProviderSettings & { keySource: 'manual' | 'gcp' }
+type ProviderProfile = ProviderSettings & { keySource: 'manual' | 'gcp' }
 
 export const voiceNames = [
   'alloy',
@@ -86,8 +86,11 @@ export async function getSettings(): Promise<ExtensionSettings> {
 }
 
 export async function saveSettings(settings: Partial<ExtensionSettings>) {
-  await browser.storage.local.set(settings)
-  if (settings.providers) await browser.storage.local.remove('openaiApiKey')
+  if (!settings.providers) return browser.storage.local.set(settings)
+
+  // The popup can close before the separate removal finishes.
+  await browser.storage.local.set({ ...settings, openaiApiKey: '' })
+  await browser.storage.local.remove('openaiApiKey')
 }
 
 function readProviderSettings(value: unknown, defaults: ProviderSettings): ProviderProfile {

@@ -15,9 +15,7 @@ export type ExtensionRequest = {
 
 export type ContentRequest = { type: 'open-selection-panel'; text: string }
 
-export type ExtensionResponse<T> = { ok: true; data: T } | { ok: false; error: string }
-
-export type AskResponse = ExtensionResponse<{ answer: string }>
+export type AskResponse = { ok: true; data: { answer: string } } | { ok: false; error: string }
 
 export const PREPARATION_PORT = 'translation-preparation'
 export type AudioKind = 'original' | 'translation'

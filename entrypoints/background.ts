@@ -1,11 +1,11 @@
-import type { ExtensionRequest } from '@/lib/messages'
-import { askAboutText, fail, ok } from '@/lib/ai'
+import type { AskResponse, ExtensionRequest } from '@/lib/messages'
+import { askAboutText } from '@/lib/ai'
 import { handlePreparationPort } from '@/lib/preparation'
 import { providerErrorMessage, resolveProviderConfig } from '@/lib/provider-config'
 import { getSettings } from '@/lib/settings'
 
 export default defineBackground(() => {
-  browser.runtime.onMessage.addListener((message: ExtensionRequest) => handleMessage(message))
+  browser.runtime.onMessage.addListener(handleMessage)
   browser.runtime.onConnect.addListener(handlePreparationPort)
   void setupContextMenu()
   browser.contextMenus.onClicked.addListener((info, tab) => {
@@ -55,8 +55,8 @@ async function handleContextMenuClick(
   }
 }
 
-async function handleMessage(message: ExtensionRequest) {
-  if (message?.type !== 'ask') return fail('Unknown extension request.')
+async function handleMessage(message: ExtensionRequest): Promise<AskResponse> {
+  if (message?.type !== 'ask') return { ok: false, error: 'Unknown extension request.' }
   try {
     const settings = await getSettings()
     const answer = await askAboutText({
@@ -67,8 +67,8 @@ async function handleMessage(message: ExtensionRequest) {
       targetLanguage: message.targetLanguage || settings.targetLanguage
     })
 
-    return ok({ answer })
+    return { ok: true, data: { answer } }
   } catch (error) {
-    return fail(providerErrorMessage(error))
+    return { ok: false, error: providerErrorMessage(error) }
   }
 }

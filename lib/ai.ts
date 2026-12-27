@@ -1,6 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { createGateway, generateText } from 'ai'
-import type { ExtensionResponse, TranslationResult } from './messages'
+import type { TranslationResult } from './messages'
 import { requireApiKey, UserFacingError } from './provider-config'
 import type { AIProvider, ProviderSettings } from './settings'
 
@@ -12,15 +12,14 @@ type TextRequest = {
 }
 
 export async function translateText(
-  params: TextRequest & { targetLanguage: string; sourceHint?: string }
+  params: TextRequest & { targetLanguage: string }
 ): Promise<TranslationResult> {
   const text = normalizeText(params.text)
-  const sourceLine = params.sourceHint ? `Source language hint: ${params.sourceHint}\n` : ''
   const output = await createTextResponse({
     ...params,
     instructions:
       'You are a precise, natural translator. Translate meaning, tone, and idioms. Return only a compact JSON object with keys translatedText, detectedLanguage, and notes. Use notes only for brief pronunciation, ambiguity, or cultural context that helps the reader.',
-    input: `${sourceLine}Target language: ${params.targetLanguage}\n\nText:\n${text}`
+    input: `Target language: ${params.targetLanguage}\n\nText:\n${text}`
   })
   const parsed = parseJsonObject(output)
 
@@ -69,14 +68,6 @@ export function normalizeText(text: string, maxChars = 7000) {
   }
 
   return normalized.slice(0, maxChars)
-}
-
-export function ok<T>(data: T): ExtensionResponse<T> {
-  return { ok: true, data }
-}
-
-export function fail(error: string): ExtensionResponse<never> {
-  return { ok: false, error }
 }
 
 async function createTextResponse(params: {

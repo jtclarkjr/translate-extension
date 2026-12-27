@@ -32,8 +32,7 @@ describe('AI text service', () => {
         provider,
         config,
         text: ' おはよう  ',
-        targetLanguage: 'English',
-        sourceHint: 'Japanese'
+        targetLanguage: 'English'
       })
     ).resolves.toEqual({
       translatedText: 'Good morning',
@@ -46,7 +45,7 @@ describe('AI text service', () => {
           modelId: config.textModel,
           provider: providerName
         }),
-        prompt: 'Source language hint: Japanese\nTarget language: English\n\nText:\nおはよう',
+        prompt: 'Target language: English\n\nText:\nおはよう',
         maxRetries: 0
       })
     )
